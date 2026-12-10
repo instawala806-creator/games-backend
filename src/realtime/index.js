@@ -27,6 +27,9 @@ function parseCookies(header = '') {
   return out
 }
 
+/** True when Socket.io is running (long-lived server), false on serverless. */
+export const isRealtimeOn = () => io !== null
+
 export function initRealtime(httpServer) {
   io = new Server(httpServer, {
     path: '/socket.io',

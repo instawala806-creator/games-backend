@@ -7,11 +7,12 @@ import { changePasswordSchema, loginSchema, pageQuery, registerSchema, rouletteS
 import * as auth from '../controllers/auth.controller.js'
 import * as games from '../controllers/game.controller.js'
 import * as account from '../controllers/account.controller.js'
+import { isRealtimeOn } from '../realtime/index.js'
 
 export const api = Router()
 
 api.get('/health', (_req, res) => {
-  res.json({ status: 'ok', db: mongoose.connection.readyState === 1 ? 'up' : 'down' })
+  res.json({ status: 'ok', db: mongoose.connection.readyState === 1 ? 'up' : 'down', realtime: isRealtimeOn() })
 })
 
 // Auth
