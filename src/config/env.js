@@ -32,7 +32,7 @@ const schema = z.object({
 const parsed = schema.safeParse(process.env)
 if (!parsed.success) {
   const lines = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n')
-  console.error(`Invalid environment configuration:\n${lines}\nSee backend/.env.example`)
+  console.error(`Invalid environment configuration:\n${lines}\nCheck backend/.env`)
   process.exit(1)
 }
 
