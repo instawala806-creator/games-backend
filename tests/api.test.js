@@ -353,3 +353,78 @@ describe('roulette', () => {
     expect((await play(agent, [{ key: 'red', amount: 100 }])).body.error.code).toBe('GAME_DISABLED')
   })
 })
+
+describe('blackjack', () => {
+  const dealReq = (agent, body) => agent.post('/api/games/blackjack/deal').send({ requestId: randomUUID(), ...body })
+  const act = (agent, round, action, requestId = randomUUID()) =>
+    agent.post('/api/games/blackjack/action').send({ roundId: round.id, seq: round.seq, action, requestId })
+  // Deals until a round is still open (about 1 in 20 deals ends at once on a natural).
+  async function openRound(agent, body = { bet: 100 }) {
+    for (;;) {
+      const res = await dealReq(agent, body)
+      expect(res.status).toBe(200)
+      if (res.body.round.phase !== 'settled') return res.body
+    }
+  }
+  const finish = async (agent, round) => {
+    while (round.phase !== 'settled') {
+      const move = round.phase === 'insurance' ? 'no-insurance' : 'stand'
+      const res = await act(agent, round, move)
+      expect(res.status).toBe(200)
+      round = res.body.round
+    }
+    return round
+  }
+
+  it('publishes its rules and is playable', async () => {
+    const res = await request(app).get('/api/games/blackjack/config')
+    expect(res.status).toBe(200)
+    expect(res.body.config).toMatchObject({ enabled: true, decks: 6, blackjackPays: 1.5, dealerHitsSoft17: false })
+    const list = await request(app).get('/api/games')
+    expect(list.body.games.find((g) => g.id === 'blackjack').status).toBe('available')
+  })
+
+  it('plays a full round with the ledger in step and the hole card hidden', async () => {
+    const { agent, user } = await newPlayer()
+    const dealt = await openRound(agent, { bet: 100, side: { pairs: 10, threes: 10 } })
+    expect(dealt.round.dealer.cards[1]).toBeNull()
+    expect(JSON.stringify(dealt)).not.toMatch(/shoe/)
+    const session = await agent.get('/api/games/blackjack/session')
+    expect(session.body.round.id).toBe(dealt.round.id) // resumes after a refresh
+    const round = await finish(agent, dealt.round)
+    expect(round.dealer.cards.every(Boolean)).toBe(true)
+    const me = await agent.get('/api/auth/me')
+    const tx = await Transaction.find({ user: user.id })
+    expect(tx.reduce((s, t) => s + t.amount, 0)).toBe(me.body.user.balance)
+    // openRound may have dealt (and settled) a few naturals first, so count from this deal.
+    expect(me.body.user.balance).toBe(dealt.balance - (round.wagered - dealt.round.wagered) + round.returned)
+    const after = await agent.get('/api/games/blackjack/session')
+    expect(after.body.round).toBeNull()
+    expect(after.body.recent[0].wagered).toBe(round.wagered)
+  })
+
+  it('allows one open hand, rejects stale or illegal moves and replays a repeated request', async () => {
+    const { agent } = await newPlayer()
+    const { round } = await openRound(agent)
+    expect((await dealReq(agent, { bet: 100 })).body.error.code).toBe('ROUND_IN_PROGRESS')
+    expect((await act(agent, { ...round, seq: round.seq + 5 }, 'stand')).body.error.code).toBe('STALE_ROUND')
+    const illegal = round.phase === 'insurance' ? 'hit' : 'insurance'
+    expect((await act(agent, round, illegal)).body.error.code).toBe('ILLEGAL_ACTION')
+    const move = round.phase === 'insurance' ? 'no-insurance' : 'stand'
+    const id = randomUUID()
+    const first = await act(agent, round, move, id)
+    const again = await act(agent, round, move, id)
+    expect(again.body.replayed).toBe(true)
+    expect(again.body.round.seq).toBe(first.body.round.seq)
+  })
+
+  it('checks table limits and the balance', async () => {
+    const { agent, user } = await newPlayer()
+    expect((await dealReq(agent, { bet: 5 })).body.error.code).toBe('INVALID_BET')
+    expect((await dealReq(agent, { bet: 105 })).body.error.code).toBe('INVALID_BET')
+    expect((await dealReq(agent, { bet: 100, side: { pairs: 600 } })).body.error.code).toBe('INVALID_SIDE_BET')
+    await User.updateOne({ _id: user.id }, { $set: { balance: 50 } })
+    expect((await dealReq(agent, { bet: 100 })).body.error.code).toBe('INSUFFICIENT_BALANCE')
+    expect((await request(app).post('/api/games/blackjack/deal').send({ bet: 100, requestId: randomUUID() })).status).toBe(401)
+  })
+})

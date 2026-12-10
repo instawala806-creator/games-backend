@@ -50,3 +50,16 @@ export const pageQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   gameId: z.string().regex(/^[a-z0-9-]{1,32}$/).optional(),
 })
+
+const coinAmount = z.number().int().min(0).max(1_000_000)
+export const blackjackDealSchema = z.object({
+  bet: coinAmount,
+  side: z.object({ pairs: coinAmount.optional(), threes: coinAmount.optional() }).strict().optional(),
+  requestId: z.uuid(),
+})
+export const blackjackActionSchema = z.object({
+  roundId: z.string().regex(/^[a-f0-9]{24}$/),
+  action: z.enum(['hit', 'stand', 'double', 'split', 'insurance', 'no-insurance']),
+  seq: z.number().int().min(0),
+  requestId: z.uuid(),
+})

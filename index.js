@@ -5,18 +5,21 @@ import { createApp } from './src/app.js'
 import { ensureDefaultGames } from './src/services/gameConfig.service.js'
 import { closeRealtime, initRealtime } from './src/realtime/index.js'
 import { logger } from './src/utils/logger.js'
+import { startLiveTables } from './src/services/blackjackLive.service.js'
 
 async function main() {
   await connectDb()
   await ensureDefaultGames()
   const server = http.createServer(createApp())
-  initRealtime(server)
+  const io = initRealtime(server)
+  const stopLiveTables = await startLiveTables(io)
   server.listen(env.PORT, () => {
     logger.info('server.listening', { port: env.PORT, env: env.NODE_ENV })
   })
 
   const shutdown = async (signal) => {
     logger.info('server.shutdown', { signal })
+    stopLiveTables()
     await closeRealtime()
     server.close(async () => {
       await disconnectDb()

@@ -3,15 +3,17 @@ import { buildDefaultSlotConfig } from '../games/slot/defaultConfig.js'
 import { slotConfigSchema } from '../games/slot/config.schema.js'
 import { buildDefaultRouletteConfig } from '../games/roulette/defaultConfig.js'
 import { rouletteConfigSchema } from '../games/roulette/config.schema.js'
+import { buildDefaultBlackjackConfig } from '../games/blackjack/defaultConfig.js'
+import { blackjackConfigSchema } from '../games/blackjack/config.schema.js'
 
-const SCHEMAS = { slot: slotConfigSchema, roulette: rouletteConfigSchema }
+const SCHEMAS = { slot: slotConfigSchema, roulette: rouletteConfigSchema, blackjack: blackjackConfigSchema }
 import { AppError, notFound } from '../utils/AppError.js'
 import { logger } from '../utils/logger.js'
 
 const DEFAULT_GAMES = [
   { gameId: 'slot', name: 'Starlit Sevens', type: 'slot', enabled: true, status: 'available', settings: buildDefaultSlotConfig() },
   { gameId: 'roulette', name: 'Velvet Wheel', type: 'roulette', enabled: true, status: 'available', settings: buildDefaultRouletteConfig() },
-  { gameId: 'blackjack', name: 'Twenty-One Noir', type: 'blackjack', enabled: false, status: 'coming-soon', settings: {} },
+  { gameId: 'blackjack', name: 'Twenty-One Noir', type: 'blackjack', enabled: true, status: 'available', settings: buildDefaultBlackjackConfig() },
 ]
 
 // Inserts any missing default game. Never overwrites a config an admin edited.
@@ -103,5 +105,29 @@ export function publicRouletteConfig({ game, settings }) {
     maxTotalBet: settings.maxTotalBet,
     maxPositions: settings.maxPositions,
     maxBet: settings.maxBet,
+  }
+}
+
+export function publicBlackjackConfig({ game, settings }) {
+  const { perfectPairs, twentyOnePlusThree } = settings.sideBets
+  return {
+    id: game.gameId,
+    name: game.name,
+    enabled: game.enabled,
+    version: game.version,
+    decks: settings.decks,
+    dealerHitsSoft17: settings.dealerHitsSoft17,
+    blackjackPays: settings.blackjackPays,
+    insurance: settings.insurance,
+    doubleAfterSplit: settings.doubleAfterSplit,
+    maxHands: settings.maxHands,
+    resplitAces: settings.resplitAces,
+    hitSplitAces: settings.hitSplitAces,
+    chips: settings.chips,
+    minBet: settings.minBet,
+    maxBet: settings.maxBet,
+    betStep: settings.betStep,
+    sideBets: { perfectPairs, twentyOnePlusThree },
+    live: settings.live,
   }
 }
