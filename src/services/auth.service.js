@@ -1,0 +1,165 @@
+import bcrypt from 'bcryptjs'
+import jwt from 'jsonwebtoken'
+import { env } from '../config/env.js'
+import { User } from '../models/User.js'
+import { Transaction } from '../models/Transaction.js'
+import { AppError, badRequest, conflict, unauthorized } from '../utils/AppError.js'
+import { passwordProblems } from '../security/passwordPolicy.js'
+
+export const SESSION_COOKIE = 'ng_session'
+const BCRYPT_ROUNDS = 12
+// Per-account lockout (on top of the per-IP rate limit).
+export const MAX_FAILED_LOGINS = 5
+export const LOCK_MINUTES = 15
+// Sessions older than this are silently re-issued, so active players stay signed in.
+const RENEW_AFTER_MS = 24 * 60 * 60 * 1000
+
+// Compared against when the account is unknown, so response time doesn't
+// reveal whether an account exists.
+const DUMMY_HASH = bcrypt.hashSync('timing-equaliser', BCRYPT_ROUNDS)
+
+export function signSession(user) {
+  return jwt.sign({ sub: user._id.toString(), role: user.role, tv: user.tokenVersion ?? 0 }, env.JWT_SECRET, {
+    expiresIn: env.JWT_EXPIRES_IN,
+    algorithm: 'HS256',
+  })
+}
+
+export function verifySession(token) {
+  if (!token) return null
+  try {
+    return jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] })
+  } catch {
+    return null
+  }
+}
+
+export const sessionNeedsRenewal = (payload) => Date.now() - payload.iat * 1000 > RENEW_AFTER_MS
+
+export function sessionCookieOptions() {
+  return {
+    httpOnly: true,
+    secure: env.isProd,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  }
+}
+
+export function setSessionCookie(res, user) {
+  res.cookie(SESSION_COOKIE, signSession(user), sessionCookieOptions())
+}
+
+export function clearSessionCookie(res) {
+  const { maxAge: _maxAge, ...opts } = sessionCookieOptions()
+  res.clearCookie(SESSION_COOKIE, opts)
+}
+
+export async function registerUser({ username, email, password }) {
+  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS)
+  let user
+  try {
+    user = await User.create({
+      username,
+      usernameLower: username.toLowerCase(),
+      email,
+      passwordHash,
+      balance: env.STARTING_BALANCE,
+      passwordChangedAt: new Date(),
+    })
+  } catch (err) {
+    if (err?.code === 11000) {
+      const field = Object.keys(err.keyPattern ?? {})[0] === 'email' ? 'email' : 'username'
+      throw conflict(
+        field === 'email' ? 'EMAIL_TAKEN' : 'USERNAME_TAKEN',
+        field === 'email' ? 'An account with this email already exists.' : 'This username is taken.',
+      )
+    }
+    throw err
+  }
+  if (env.STARTING_BALANCE > 0) {
+    await Transaction.create({
+      user: user._id,
+      type: 'signup_bonus',
+      amount: env.STARTING_BALANCE,
+      balanceAfter: env.STARTING_BALANCE,
+      note: 'Welcome coins',
+    })
+  }
+  return user
+}
+
+const lockedError = (until) => {
+  const minutes = Math.max(1, Math.ceil((until.getTime() - Date.now()) / 60000))
+  return new AppError(
+    429,
+    'ACCOUNT_LOCKED',
+    `Too many failed sign-in attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+  )
+}
+
+/**
+ * Verifies credentials. `identifier` may be an email or a username.
+ * Returns { user } on success or throws; `failedUser` is attached to the error
+ * so the caller can audit which account was targeted.
+ */
+export async function authenticate({ identifier, password }) {
+  const id = identifier.trim().toLowerCase()
+  const query = id.includes('@') ? { email: id } : { usernameLower: id }
+  const user = await User.findOne(query).select('+passwordHash')
+
+  if (user?.lockUntil && user.lockUntil > new Date()) {
+    await bcrypt.compare(password, DUMMY_HASH) // keep timing uniform
+    throw lockedError(user.lockUntil)
+  }
+
+  const ok = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH)
+  if (!user || !ok) {
+    if (user) {
+      // Atomic counter; locks the account once the limit is reached.
+      const updated = await User.findOneAndUpdate({ _id: user._id }, { $inc: { failedLogins: 1 } }, { new: true })
+      if (updated.failedLogins >= MAX_FAILED_LOGINS) {
+        const until = new Date(Date.now() + LOCK_MINUTES * 60000)
+        await User.updateOne({ _id: user._id }, { $set: { lockUntil: until, failedLogins: 0 } })
+        const err = lockedError(until)
+        err.targetUser = user._id
+        err.locked = true
+        throw err
+      }
+    }
+    const err = unauthorized('Email/username or password is incorrect.')
+    err.targetUser = user?._id
+    throw err
+  }
+
+  if (user.status !== 'active') throw new AppError(403, 'ACCOUNT_SUSPENDED', 'This account is suspended.')
+  user.failedLogins = 0
+  user.lockUntil = null
+  user.lastLoginAt = new Date()
+  await user.save()
+  return user
+}
+
+export async function changePassword(userId, { currentPassword, newPassword }) {
+  const user = await User.findById(userId).select('+passwordHash')
+  if (!user || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
+    throw new AppError(400, 'WRONG_PASSWORD', 'Your current password is incorrect.', undefined)
+  }
+  const problems = passwordProblems(newPassword, user)
+  if (problems.length) throw Object.assign(badRequest('WEAK_PASSWORD', problems[0]), { fields: { newPassword: problems[0] } })
+  if (await bcrypt.compare(newPassword, user.passwordHash)) {
+    throw Object.assign(badRequest('SAME_PASSWORD', 'Choose a password you have not used here.'), {
+      fields: { newPassword: 'Choose a password you have not used here.' },
+    })
+  }
+  user.passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS)
+  user.passwordChangedAt = new Date()
+  user.tokenVersion = (user.tokenVersion ?? 0) + 1 // signs out every other device
+  await user.save()
+  return user
+}
+
+/** Signs the user out everywhere by invalidating every issued session. */
+export async function revokeAllSessions(userId) {
+  return User.findByIdAndUpdate(userId, { $inc: { tokenVersion: 1 } }, { new: true })
+}

@@ -1,0 +1,52 @@
+import { z } from 'zod'
+import { PASSWORD_MAX, passwordProblems } from './security/passwordPolicy.js'
+
+const username = z
+  .string()
+  .trim()
+  .min(3, 'Use at least 3 characters.')
+  .max(20, 'Use at most 20 characters.')
+  .regex(/^[A-Za-z0-9_]+$/, 'Letters, numbers and underscores only.')
+const email = z.string().trim().toLowerCase().max(254).pipe(z.email('Enter a valid email address.'))
+
+export const registerSchema = z
+  .object({
+    username,
+    email,
+    password: z.string().max(PASSWORD_MAX, `Use at most ${PASSWORD_MAX} characters.`),
+    acceptTerms: z.literal(true, { error: 'Please confirm you are 18+ and accept the terms.' }),
+  })
+  .superRefine((v, ctx) => {
+    const problems = passwordProblems(v.password, v)
+    if (problems.length) ctx.addIssue({ code: 'custom', path: ['password'], message: problems[0] })
+  })
+
+// Sign in with either an email address or a username.
+export const loginSchema = z.object({
+  identifier: z.string().trim().min(1, 'Enter your email or username.').max(254),
+  password: z.string().min(1, 'Enter your password.').max(PASSWORD_MAX),
+})
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Enter your current password.').max(PASSWORD_MAX),
+  newPassword: z.string().max(PASSWORD_MAX, `Use at most ${PASSWORD_MAX} characters.`),
+})
+
+export const spinSchema = z.object({
+  bet: z.number().int().positive().max(1_000_000),
+  requestId: z.uuid('requestId must be a UUID.'),
+})
+
+export const rouletteSpinSchema = z.object({
+  bets: z
+    .array(z.object({ key: z.string().min(1).max(32), amount: z.number().int().positive().max(1_000_000) }))
+    .min(1, 'Place at least one bet.')
+    .max(400),
+  requestId: z.uuid('requestId must be a UUID.'),
+})
+
+export const pageQuery = z.object({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  gameId: z.string().regex(/^[a-z0-9-]{1,32}$/).optional(),
+})

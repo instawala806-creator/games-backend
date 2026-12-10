@@ -1,0 +1,57 @@
+# Render Blueprint for the Nocturne Gold API.
+# On Render: New > Blueprint, pick this repository and set the Blueprint path
+# to backend/render.yaml. Values marked "sync: false" are asked for once in the
+# Render dashboard and are never stored in git.
+#
+# The frontend (Vercel) proxies /api and /socket.io to this service, so the
+# browser sees one site and the session cookie stays first-party. If you rename
+# the service, update the two rewrite URLs in frontend/vercel.json to match.
+
+services:
+  - type: web
+    name: nocturne-gold-api
+    runtime: node
+    rootDir: backend
+    # Frankfurt is the closest Render region to the Gulf. Put the MongoDB
+    # Atlas cluster in the same region (AWS eu-central-1) for low latency.
+    region: frankfurt
+    # Free instances sleep when idle and drop live (socket) connections;
+    # use starter or above for the real site.
+    plan: starter
+    numInstances: 1 # realtime state is in memory: keep to one instance
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - backend/**
+      ignoredPaths:
+        - backend/tests/**
+        - backend/scripts/**
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22.12.0"
+      # mongodb+srv:// URI from MongoDB Atlas (allow Render's outbound IPs,
+      # or 0.0.0.0/0, in Atlas Network Access).
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB
+        value: nocturne_gold
+      - key: MONGO_TRANSACTIONS
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      # The site's address(es), comma separated, e.g.
+      # https://nocturne-gold.vercel.app,https://www.yourdomain.com
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: STARTING_BALANCE
+        value: "10000"
+      # Vercel's proxy + Render's load balancer sit in front of the app.
+      - key: TRUST_PROXY
+        value: "2"

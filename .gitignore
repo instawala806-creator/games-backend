@@ -1,0 +1,8 @@
+# Secrets: never commit. Only the example file is shared.
+.env
+.env.*
+!.env.example
+
+node_modules/
+coverage/
+*.log
