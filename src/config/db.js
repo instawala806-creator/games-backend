@@ -6,7 +6,7 @@ mongoose.set('strictQuery', true)
 
 // Collections this app owns. If the database holds anything else, it belongs
 // to another application and we refuse to start rather than mix data.
-const OWN_COLLECTIONS = new Set(['users', 'gameconfigs', 'gamerounds', 'transactions', 'auditlogs', 'blackjackrounds', 'blackjacktablerounds'])
+const OWN_COLLECTIONS = new Set(['users', 'gameconfigs', 'gamerounds', 'transactions', 'auditlogs', 'blackjackrounds', 'blackjacktablerounds', 'crashrounds', 'crashchains'])
 
 export async function connectDb(uri = env.MONGODB_URI, dbName = env.MONGODB_DB) {
   // autoIndex off until the safety check passes, so nothing is written first.

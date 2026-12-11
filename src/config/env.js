@@ -27,6 +27,10 @@ const schema = z.object({
   CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
   STARTING_BALANCE: z.coerce.number().int().min(0).default(10000),
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+  // Accounts listed here are given the admin role at boot. They still sign
+  // in with their own password through the ordinary login: this names who
+  // may reach the panel, it never creates an account or sets a password.
+  ADMIN_EMAILS: z.string().default(''),
 })
 
 const parsed = schema.safeParse(process.env)
@@ -40,4 +44,5 @@ export const env = {
   ...parsed.data,
   isProd: parsed.data.NODE_ENV === 'production',
   clientOrigins: parsed.data.CLIENT_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
+  adminEmails: parsed.data.ADMIN_EMAILS.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
 }

@@ -63,3 +63,60 @@ export const blackjackActionSchema = z.object({
   seq: z.number().int().min(0),
   requestId: z.uuid(),
 })
+
+export const crashRoundsQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+})
+
+// ------------------------------------------------------------- admin panel
+
+const objectId = z.string().regex(/^[a-f0-9]{24}$/, 'Not a valid id.')
+
+export const adminUsersQuery = z.object({
+  query: z.string().trim().max(60).optional(),
+  status: z.enum(['active', 'suspended']).optional(),
+  role: z.enum(['user', 'admin']).optional(),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+})
+
+export const adminUserPatch = z
+  .object({
+    status: z.enum(['active', 'suspended']).optional(),
+    role: z.enum(['user', 'admin']).optional(),
+  })
+  .strict()
+  .refine((b) => b.status !== undefined || b.role !== undefined, { message: 'Nothing to change.' })
+
+export const adminAdjustSchema = z
+  .object({
+    // Bounded on purpose: a slipped keystroke should not mint a fortune.
+    amount: z.number().int().min(-10_000_000).max(10_000_000).refine((n) => n !== 0, { message: 'Enter an amount.' }),
+    note: z.string().trim().min(3, 'Say why, for the record.').max(200),
+  })
+  .strict()
+
+export const adminGamePatch = z
+  .object({
+    enabled: z.boolean().optional(),
+    status: z.enum(['available', 'coming-soon', 'maintenance']).optional(),
+    settings: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict()
+  .refine((b) => Object.keys(b).length > 0, { message: 'Nothing to change.' })
+
+export const adminRoundsQuery = z.object({
+  gameId: z.string().regex(/^[a-z0-9-]{1,32}$/).optional(),
+  userId: objectId.optional(),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+})
+
+export const adminActivityQuery = z.object({
+  action: z.string().regex(/^[a-z0-9_.]{1,40}$/).optional(),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+})
+
+export const adminIdParam = z.object({ id: objectId })
+export const adminGameParam = z.object({ gameId: z.string().regex(/^[a-z0-9-]{1,32}$/) })
