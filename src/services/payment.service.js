@@ -5,7 +5,8 @@ import { Payment } from '../models/Payment.js'
 import { User } from '../models/User.js'
 import { Transaction } from '../models/Transaction.js'
 
-const rzp = new Razorpay({ key_id: env.RAZORPAY_KEY_ID, key_secret: env.RAZORPAY_KEY_SECRET })
+let _rzp = null
+const rzp = () => (_rzp ??= new Razorpay({ key_id: env.RAZORPAY_KEY_ID, key_secret: env.RAZORPAY_KEY_SECRET }))
 
 // 1 INR = 1 coin
 const inrToCoins = (inr) => Math.floor(inr)
@@ -17,7 +18,7 @@ export async function createDepositOrder(userId, amountInr) {
   if (amountInr < MIN_DEPOSIT || amountInr > MAX_DEPOSIT)
     throw Object.assign(new Error(`Deposit must be between ₹${MIN_DEPOSIT} and ₹${MAX_DEPOSIT}.`), { code: 'INVALID_AMOUNT' })
 
-  const order = await rzp.orders.create({
+  const order = await rzp().orders.create({
     amount: amountInr * 100, // paise
     currency: 'INR',
     receipt: `dep_${userId}_${Date.now()}`,

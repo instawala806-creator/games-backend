@@ -100,11 +100,11 @@ api.get('/games/crash/top', validate({ query: crashRoundsQuery }), games.getCras
 api.get('/wallet', requireAuth, validate({ query: pageQuery }), account.getWallet)
 api.get('/history', requireAuth, validate({ query: pageQuery }), account.getHistory)
 
-// Payments
-api.post('/payments/deposit/order', requireAuth, pay.depositOrder)
-api.post('/payments/deposit/verify', requireAuth, pay.depositVerify)
-api.post('/payments/withdraw', requireAuth, pay.withdrawRequest)
-api.get('/payments', requireAuth, pay.listPayments)
+// Payments (disabled)
+// api.post('/payments/deposit/order', requireAuth, pay.depositOrder)
+// api.post('/payments/deposit/verify', requireAuth, pay.depositVerify)
+// api.post('/payments/withdraw', requireAuth, pay.withdrawRequest)
+// api.get('/payments', requireAuth, pay.listPayments)
 
 // Admin panel. Every route below is behind a session *and* the admin role,
 // checked against the database on each request — so revoking somebody's
