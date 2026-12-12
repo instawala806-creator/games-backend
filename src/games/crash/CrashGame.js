@@ -146,11 +146,15 @@ export class CrashGame {
     }
     const { salt, houseEdge, maxMultiplier, betSeconds } = this.config
 
-    const { roundNo, seed, hash } = await this.deps.chain.next()
+    const { roundNo, seed, hash, commitment } = await this.deps.chain.next()
     const crashPoint = Math.min(crashPointFrom(seed, salt, houseEdge), maxMultiplier)
-    const id = await this.deps.bank.openRound({ roundNo, seed, hash, crashPoint, version: this.version })
+    const id = await this.deps.bank.openRound({ roundNo, seed, hash, crashPoint, version: this.version, commitment })
 
-    this.round = { id, roundNo, seed, hash, crashPoint, startedAt: null }
+    // A chain is finite: the table moves on to a freshly committed one when
+    // the old runs out, and from that round the published commitment is the
+    // new one. Each round carries the commitment it was fixed under.
+    this.commitment = commitment ?? this.deps.chain.commitment ?? this.commitment
+    this.round = { id, roundNo, seed, hash, crashPoint, commitment: this.commitment, startedAt: null }
     this.phase = 'betting'
     this.phaseEndsAt = now() + betSeconds * 1000
     this.emit()
@@ -375,7 +379,7 @@ export class CrashGame {
       crashPoint: crashed ? r.crashPoint : null,
       seed: crashed ? r.seed : null,
       hash: crashed ? r.hash : null,
-      commitment: this.commitment,
+      commitment: r?.commitment ?? this.commitment,
       players: [...this.bets.values()]
         .map((b) => ({
           name: this.deps.mask(b.username),

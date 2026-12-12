@@ -1,7 +1,7 @@
 import { Server } from 'socket.io'
 import { env } from '../config/env.js'
 import { SESSION_COOKIE } from '../services/auth.service.js'
-import { userFromToken } from '../middleware/auth.js'
+import { userFromSocketTicket, userFromToken } from '../middleware/auth.js'
 import { logger } from '../utils/logger.js'
 
 // Real-time layer. Services call the emit helpers; when Socket.io isn't
@@ -38,20 +38,36 @@ export function initRealtime(httpServer) {
     maxHttpBufferSize: 1e4, // clients only listen; nothing large is ever sent up
   })
 
-  // Same session cookie as the REST API. Guests may connect (public feed only).
+  // Who is on the other end. Two ways in, because the socket server is not
+  // always on the same origin as the site:
+  //   1. a short-lived ticket the page fetched from the API over its own
+  //      origin — the only way that works when the two are split (Vercel in
+  //      front of Render), since the cookie never travels to another site;
+  //   2. the session cookie, for same-origin setups and local development.
+  // Neither one working is not an error: guests may watch the public feed.
   io.use(async (socket, next) => {
     try {
-      const token = parseCookies(socket.handshake.headers.cookie)[SESSION_COOKIE]
-      const { user } = await userFromToken(token)
+      const ticket = socket.handshake.auth?.token
+      let user = null
+      if (typeof ticket === 'string' && ticket) ({ user } = await userFromSocketTicket(ticket))
+      if (!user) {
+        const token = parseCookies(socket.handshake.headers.cookie)[SESSION_COOKIE]
+        ;({ user } = await userFromToken(token))
+      }
       if (user && user.status === 'active') socket.data.userId = user._id.toString()
-      next()
     } catch (err) {
-      next(err)
+      // A database hiccup while identifying someone must not shut the room.
+      logger.error('realtime.identify_failed', { message: err.message })
     }
+    next()
   })
 
   io.on('connection', (socket) => {
     if (socket.data.userId) socket.join(`user:${socket.data.userId}`)
+    // The page needs to know whether this connection is signed in: a socket
+    // that came up as a guest cannot bet, and saying so beats a refusal at
+    // the moment the player presses the button.
+    socket.emit('session', { signedIn: !!socket.data.userId })
     socket.emit('wins:recent', recentWins)
     socket.emit('online', io.engine.clientsCount)
     broadcastOnlineSoon()

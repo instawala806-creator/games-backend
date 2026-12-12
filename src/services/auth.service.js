@@ -28,7 +28,40 @@ export function signSession(user) {
 export function verifySession(token) {
   if (!token) return null
   try {
-    return jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] })
+    const payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] })
+    // Session tokens carry no `typ`. Anything that does was minted for another
+    // purpose (a socket ticket) and must never stand in for a session.
+    return payload.typ ? null : payload
+  } catch {
+    return null
+  }
+}
+
+// ------------------------------------------------------------ socket tickets
+// The realtime server can sit on a different origin from the site (Vercel in
+// front, Render behind): a browser will not send the session cookie there, so
+// the socket has no way to say who it belongs to. The page asks the API — over
+// its own origin, where the cookie does work — for a short-lived ticket and
+// hands that to the socket on connect. The ticket is signed with the same
+// secret, names the same account, and dies in two minutes, so nothing lasting
+// is ever exposed to a URL, a log or another tab.
+
+const SOCKET_TICKET_SECONDS = 120
+
+export const socketTicketSeconds = SOCKET_TICKET_SECONDS
+
+export function signSocketTicket(user) {
+  return jwt.sign({ sub: user._id.toString(), tv: user.tokenVersion ?? 0, typ: 'socket' }, env.JWT_SECRET, {
+    expiresIn: SOCKET_TICKET_SECONDS,
+    algorithm: 'HS256',
+  })
+}
+
+export function verifySocketTicket(token) {
+  if (!token) return null
+  try {
+    const payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] })
+    return payload.typ === 'socket' ? payload : null
   } catch {
     return null
   }

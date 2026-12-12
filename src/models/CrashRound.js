@@ -30,6 +30,10 @@ const crashRoundSchema = new mongoose.Schema(
     configVersion: { type: Number, required: true },
     seed: { type: String, required: true },
     hash: { type: String, required: true }, // sha256(seed): the next round's "previous"
+    // Which committed chain this round came from. Rounds either side of a
+    // change of chain do not hash into one another, and a player checking
+    // the run needs to be able to see where one chain ended.
+    commitment: { type: String, default: null },
     crashPoint: { type: Number, required: true }, // hundredths
     status: { type: String, enum: ['betting', 'running', 'settled', 'void'], default: 'betting', index: true },
     bets: { type: [crashBetSchema], default: [] },

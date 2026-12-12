@@ -38,6 +38,7 @@ api.post('/auth/register', authLimiter, validate({ body: registerSchema }), auth
 api.post('/auth/login', authLimiter, validate({ body: loginSchema }), auth.login)
 api.post('/auth/logout', auth.logout)
 api.get('/auth/me', requireAuth, auth.me)
+api.post('/auth/socket-ticket', requireAuth, auth.socketTicket)
 api.post('/auth/change-password', authLimiter, requireAuth, validate({ body: changePasswordSchema }), auth.changePassword)
 api.post('/auth/logout-all', requireAuth, auth.logoutAll)
 

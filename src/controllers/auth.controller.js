@@ -5,6 +5,8 @@ import {
   registerUser,
   revokeAllSessions,
   setSessionCookie,
+  signSocketTicket,
+  socketTicketSeconds,
 } from '../services/auth.service.js'
 import { audit } from '../services/audit.service.js'
 
@@ -34,6 +36,15 @@ export async function login(req, res) {
 export function logout(_req, res) {
   clearSessionCookie(res)
   res.status(204).end()
+}
+
+/**
+ * A ticket the browser hands to the socket server so it knows who is
+ * connecting. Short-lived on purpose: it is a key to a live connection, not a
+ * session, and the page asks for a new one every time it reconnects.
+ */
+export function socketTicket(req, res) {
+  res.json({ ticket: signSocketTicket(req.user), expiresIn: socketTicketSeconds })
 }
 
 export function me(req, res) {

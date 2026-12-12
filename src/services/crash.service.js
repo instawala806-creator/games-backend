@@ -17,14 +17,36 @@ const ROOM = 'crash'
 
 // --------------------------------------------------------------- the chain
 
+const readChain = () => CrashChain.findOne({ gameId: GAME_ID }).select('+terminalSeed +retired').lean()
+
+/** Rebuilds a chain in memory from its one stored secret and checks it. */
+function materialise(doc) {
+  const { chain } = buildSeedChain(doc.length, doc.terminalSeed)
+  if (sha256(chain[0]) !== doc.commitment) throw new Error('Crash seed chain does not match its published commitment.')
+  return {
+    chain,
+    commitment: doc.commitment,
+    salt: doc.salt,
+    houseEdge: doc.houseEdge,
+    length: doc.length,
+    generation: doc.generation ?? 1,
+    startRoundNo: doc.startRoundNo ?? 0,
+  }
+}
+
 /**
  * Loads the committed seed chain, or commits to a new one the first time the
  * game runs. The chain is rebuilt in memory from the single stored secret;
  * `cursor` is advanced in the database before a seed is used, so a restart
  * can never replay a round players have already seen.
+ *
+ * A chain is finite — twenty thousand rounds is a few days of play — so when
+ * the last seed is spent the table commits to the next one and carries on.
+ * The chain it leaves behind is kept whole, secret included, so the rounds it
+ * produced can still be checked; round numbers keep counting forward.
  */
 export async function loadChain({ salt, houseEdge, chainLength }) {
-  let doc = await CrashChain.findOne({ gameId: GAME_ID }).select('+terminalSeed').lean()
+  let doc = await readChain()
   if (!doc) {
     const { chain, commitment } = buildSeedChain(chainLength)
     await CrashChain.create({
@@ -34,32 +56,98 @@ export async function loadChain({ salt, houseEdge, chainLength }) {
       commitment,
       salt,
       houseEdge,
+      generation: 1,
+      startRoundNo: 0,
     })
-    doc = await CrashChain.findOne({ gameId: GAME_ID }).select('+terminalSeed').lean()
-    logger.info('crash.chain_committed', { commitment, length: chainLength })
+    doc = await readChain()
+    logger.info('crash.chain_committed', { commitment, length: chainLength, generation: 1 })
   }
-  const { chain } = buildSeedChain(doc.length, doc.terminalSeed)
-  if (sha256(chain[0]) !== doc.commitment) throw new Error('Crash seed chain does not match its published commitment.')
+  // A chain committed before the table could roll over has neither field.
+  // Write them once, so the claim below matches the document it is for.
+  if (doc.generation == null || doc.startRoundNo == null) {
+    await CrashChain.updateOne(
+      { gameId: GAME_ID },
+      { $set: { generation: doc.generation ?? 1, startRoundNo: doc.startRoundNo ?? 0 } },
+    )
+    doc = await readChain()
+    logger.info('crash.chain_numbered', { generation: doc.generation, startRoundNo: doc.startRoundNo })
+  }
+  let active = materialise(doc)
+
+  /**
+   * The current chain is spent: commit to the next one. The old chain moves
+   * into `retired` in the same write that publishes the new commitment, so
+   * there is never a moment where one of them is missing.
+   */
+  async function rollOver() {
+    const current = await readChain()
+    // Another boot of the server may have done this already.
+    if ((current.generation ?? 1) !== active.generation) return materialise(current)
+
+    const { chain, commitment } = buildSeedChain(current.length)
+    const generation = (current.generation ?? 1) + 1
+    const startRoundNo = (current.startRoundNo ?? 0) + current.length
+    await CrashChain.updateOne(
+      { gameId: GAME_ID, generation: current.generation ?? 1 },
+      {
+        $set: {
+          terminalSeed: chain[chain.length - 1],
+          commitment,
+          cursor: 0,
+          generation,
+          startRoundNo,
+          exhaustedAt: null,
+        },
+        $push: {
+          retired: {
+            generation: current.generation ?? 1,
+            commitment: current.commitment,
+            terminalSeed: current.terminalSeed,
+            length: current.length,
+            salt: current.salt,
+            houseEdge: current.houseEdge,
+            startRoundNo: current.startRoundNo ?? 0,
+            retiredAt: new Date(),
+          },
+        },
+      },
+    )
+    logger.info('crash.chain_rolled_over', { generation, commitment, startRoundNo })
+    return materialise(await readChain())
+  }
 
   return {
-    commitment: doc.commitment,
-    salt: doc.salt,
-    houseEdge: doc.houseEdge,
-    length: doc.length,
-    /** Claims the next seed. Throws rather than reuse one once the chain runs out. */
+    get commitment() {
+      return active.commitment
+    },
+    get salt() {
+      return active.salt
+    },
+    get houseEdge() {
+      return active.houseEdge
+    },
+    get length() {
+      return active.length
+    },
+    get generation() {
+      return active.generation
+    },
+    /** Claims the next seed, moving on to a fresh chain when this one ends. */
     async next() {
-      const moved = await CrashChain.findOneAndUpdate(
-        { gameId: GAME_ID, cursor: { $lt: doc.length } },
-        { $inc: { cursor: 1 } },
-        { returnDocument: 'before', projection: { cursor: 1 } },
-      ).lean()
-      if (!moved) {
-        await CrashChain.updateOne({ gameId: GAME_ID }, { $set: { exhaustedAt: new Date() } })
-        throw new Error('Crash seed chain is exhausted. Commit to a new chain.')
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const moved = await CrashChain.findOneAndUpdate(
+          { gameId: GAME_ID, generation: active.generation, cursor: { $lt: active.length } },
+          { $inc: { cursor: 1 } },
+          { returnDocument: 'before', projection: { cursor: 1 } },
+        ).lean()
+        if (moved) {
+          const index = moved.cursor
+          const seed = active.chain[index]
+          return { roundNo: active.startRoundNo + index, seed, hash: sha256(seed), commitment: active.commitment }
+        }
+        active = await rollOver()
       }
-      const roundNo = moved.cursor
-      const seed = chain[roundNo]
-      return { roundNo, seed, hash: sha256(seed) }
+      throw new Error('Crash seed chain could not be rolled over.')
     },
   }
 }
@@ -69,8 +157,8 @@ export async function loadChain({ salt, houseEdge, chainLength }) {
 // written to the ledger and to the round document so nothing can be lost.
 
 export const bank = {
-  async openRound({ roundNo, seed, hash, crashPoint, version }) {
-    const doc = await CrashRound.create({ gameId: GAME_ID, roundNo, configVersion: version, seed, hash, crashPoint, status: 'betting', bets: [] })
+  async openRound({ roundNo, seed, hash, crashPoint, version, commitment = null }) {
+    const doc = await CrashRound.create({ gameId: GAME_ID, roundNo, configVersion: version, seed, hash, commitment, crashPoint, status: 'betting', bets: [] })
     return doc._id
   },
 
@@ -245,7 +333,7 @@ export async function startCrash(io, { autoStart = true } = {}) {
  * the published commitment, anybody can replay every result from here.
  */
 export async function recentCrashRounds(limit = 50) {
-  const rounds = await CrashRound.find({ status: 'settled' }, { roundNo: 1, seed: 1, hash: 1, crashPoint: 1, crashedAt: 1, bets: 1 })
+  const rounds = await CrashRound.find({ status: 'settled' }, { roundNo: 1, seed: 1, hash: 1, commitment: 1, crashPoint: 1, crashedAt: 1, bets: 1 })
     .sort({ roundNo: -1 })
     .limit(limit)
     .lean()
@@ -253,6 +341,7 @@ export async function recentCrashRounds(limit = 50) {
     roundNo: r.roundNo,
     seed: r.seed,
     hash: r.hash,
+    commitment: r.commitment ?? null,
     crashPoint: r.crashPoint,
     at: r.crashedAt,
     players: r.bets.length,

@@ -298,6 +298,76 @@ describe('what the table refuses', () => {
   })
 })
 
+describe('a socket that cannot carry the session cookie', () => {
+  // In production the site and the socket server sit on different hosts
+  // (Vercel in front, Render behind), so the browser sends no session cookie
+  // with the connection and the table used to see every player as a guest.
+  // The page fetches a short-lived ticket over the API instead.
+  const sessionOf = (s) => new Promise((r) => s.once('session', r))
+  const openSocket = (opts = {}) => {
+    const s = connect(url, { path: '/socket.io', transports: ['websocket'], forceNew: true, ...opts })
+    sockets.push(s)
+    return s
+  }
+
+  it('is a guest with no ticket and the player with one', async () => {
+    n++
+    const agent = request.agent(app)
+    const reg = await agent
+      .post('/api/auth/register')
+      .send({ username: `ticket_${n}`, email: `ticket${n}@example.test`, password: 'Starlit-Night42', acceptTerms: true })
+    expect(reg.status).toBe(201)
+    await User.updateOne({ _id: reg.body.user.id }, { $set: { balance: 10_000 } })
+
+    const guest = openSocket()
+    const guestSession = sessionOf(guest)
+    await new Promise((r) => guest.once('connect', r))
+    expect(await guestSession).toEqual({ signedIn: false })
+    await guest.timeout(5000).emitWithAck('crash:watch', {})
+    const refused = await guest.timeout(5000).emitWithAck('crash:bet', { slot: 0, stake: 100 })
+    expect(refused).toMatchObject({ ok: false, error: { code: 'UNAUTHORIZED' } })
+
+    const ticketRes = await agent.post('/api/auth/socket-ticket').send({})
+    expect(ticketRes.status).toBe(200)
+    expect(ticketRes.body.expiresIn).toBeGreaterThan(0)
+
+    const socket = openSocket({ auth: { token: ticketRes.body.ticket } })
+    const known = sessionOf(socket)
+    await new Promise((r) => socket.once('connect', r))
+    expect(await known).toEqual({ signedIn: true })
+
+    const p = { socket, id: reg.body.user.id }
+    await socket.timeout(5000).emitWithAck('crash:watch', {})
+    await freshRound(p)
+    expect((await send(p, 'crash:bet', { slot: 0, stake: 500 })).ok).toBe(true)
+    expect(await balanceOf(p.id)).toBe(9_500)
+  })
+
+  it('treats a forged or worn-out ticket as a visitor, not an error', async () => {
+    const socket = openSocket({ auth: { token: 'not.a.real.ticket' } })
+    const session = sessionOf(socket)
+    await new Promise((r) => socket.once('connect', r))
+    expect(await session).toEqual({ signedIn: false })
+  })
+
+  it('refuses a socket ticket offered as a session cookie', async () => {
+    n++
+    const agent = request.agent(app)
+    const reg = await agent
+      .post('/api/auth/register')
+      .send({ username: `ticket_${n}`, email: `ticket${n}@example.test`, password: 'Starlit-Night42', acceptTerms: true })
+    expect(reg.status).toBe(201)
+    const { body } = await agent.post('/api/auth/socket-ticket').send({})
+    const res = await request(app).get('/api/auth/me').set('Cookie', `ng_session=${body.ticket}`)
+    expect(res.status).toBe(401)
+  })
+
+  it('asks a visitor to sign in before handing out a ticket', async () => {
+    const res = await request(app).post('/api/auth/socket-ticket').send({})
+    expect(res.status).toBe(401)
+  })
+})
+
 describe('the clock everyone shares', () => {
   it('broadcasts a climb that matches the formula the client is given', async () => {
     const p = await player(10_000)

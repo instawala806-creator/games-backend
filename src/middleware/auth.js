@@ -1,5 +1,5 @@
 import { User } from '../models/User.js'
-import { SESSION_COOKIE, sessionNeedsRenewal, setSessionCookie, verifySession } from '../services/auth.service.js'
+import { SESSION_COOKIE, sessionNeedsRenewal, setSessionCookie, verifySession, verifySocketTicket } from '../services/auth.service.js'
 import { AppError, forbidden, unauthorized } from '../utils/AppError.js'
 
 /** Resolves the signed-in user from a session token, or null. Shared with Socket.io. */
@@ -8,6 +8,19 @@ export async function userFromToken(token) {
   if (!payload?.sub) return { user: null, payload: null }
   const user = await User.findById(payload.sub)
   // A changed password or "sign out everywhere" bumps tokenVersion.
+  if (!user || (payload.tv ?? 0) !== (user.tokenVersion ?? 0)) return { user: null, payload }
+  return { user, payload }
+}
+
+/**
+ * Resolves the user behind a short-lived socket ticket, or null. Same checks
+ * as a session: the account must still exist and the token version must match,
+ * so "sign out everywhere" closes live connections too.
+ */
+export async function userFromSocketTicket(ticket) {
+  const payload = verifySocketTicket(ticket)
+  if (!payload?.sub) return { user: null, payload: null }
+  const user = await User.findById(payload.sub)
   if (!user || (payload.tv ?? 0) !== (user.tokenVersion ?? 0)) return { user: null, payload }
   return { user, payload }
 }
