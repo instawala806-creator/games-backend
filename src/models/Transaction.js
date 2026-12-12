@@ -5,7 +5,7 @@ import mongoose from 'mongoose'
 const transactionSchema = new mongoose.Schema(
   {
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-    type: { type: String, enum: ['signup_bonus', 'bet', 'win', 'refund', 'admin_adjust'], required: true },
+    type: { type: String, enum: ['signup_bonus', 'bet', 'win', 'refund', 'admin_adjust', 'deposit', 'withdrawal'], required: true },
     amount: { type: Number, required: true }, // signed: negative for bets
     balanceAfter: { type: Number, required: true },
     gameId: String,

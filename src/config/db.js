@@ -16,6 +16,7 @@ const OWN_COLLECTIONS = new Set([
   'blackjacktablerounds',
   'crashrounds',
   'crashchains',
+  'payments',
   // Signing in: codes in flight, sign-ups not finished, passkeys, and the
   // browsers an account is known to use.
   'verificationcodes',

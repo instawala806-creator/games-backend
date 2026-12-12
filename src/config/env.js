@@ -52,6 +52,9 @@ const schema = z.object({
   SMS_COUNTRY_CODE: z.string().regex(/^[0-9]{1,4}$/).default('91'),
   SMS_NUMBER_LENGTH: z.coerce.number().int().min(6).max(15).default(10),
 
+  RAZORPAY_KEY_ID: z.string().default(''),
+  RAZORPAY_KEY_SECRET: z.string().default(''),
+
   // A sign-in from a browser the account has never used answers a one-time
   // code as well as the password. Known browsers are not asked.
   NEW_DEVICE_OTP: z.stringbool().default(true),

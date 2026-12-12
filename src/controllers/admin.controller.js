@@ -1,6 +1,9 @@
 import * as admin from '../services/admin.service.js'
 import { audit } from '../services/audit.service.js'
 import { AppError } from '../utils/AppError.js'
+import { Payment } from '../models/Payment.js'
+import { User } from '../models/User.js'
+import { Transaction } from '../models/Transaction.js'
 
 // The admin panel's HTTP surface.
 //
@@ -63,4 +66,38 @@ export async function getRounds(req, res) {
 
 export async function getActivity(req, res) {
   res.json(await admin.listActivity(req.valid.query))
+}
+
+export async function getWithdrawals(_req, res) {
+  const items = await Payment.find({ type: 'withdrawal' })
+    .sort({ createdAt: -1 }).limit(100)
+    .populate('user', 'username email').lean()
+  res.json({ withdrawals: items })
+}
+
+export async function resolveWithdrawal(req, res) {
+  const { id } = req.params
+  const { action, adminNote } = req.body // action: 'approve' | 'reject'
+  const payment = await Payment.findOne({ _id: id, type: 'withdrawal', status: 'pending' })
+  if (!payment) throw new AppError(404, 'NOT_FOUND', 'Withdrawal not found.')
+
+  if (action === 'approve') {
+    payment.status = 'completed'
+  } else {
+    // Refund coins back to user
+    const user = await User.findByIdAndUpdate(payment.user, { $inc: { balance: payment.coins } }, { new: true })
+    await Transaction.create({
+      user: payment.user,
+      type: 'admin_adjust',
+      amount: payment.coins,
+      balanceAfter: user.balance,
+      note: `Withdrawal rejected — refund`,
+    })
+    payment.status = 'rejected'
+  }
+  payment.adminNote = adminNote || ''
+  payment.resolvedAt = new Date()
+  await payment.save()
+  await audit(req, 'admin.withdrawal_resolved', { target: id, meta: { action, adminNote } })
+  res.json({ status: payment.status })
 }

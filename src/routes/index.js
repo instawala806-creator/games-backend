@@ -32,6 +32,7 @@ import * as auth from '../controllers/auth.controller.js'
 import * as games from '../controllers/game.controller.js'
 import * as account from '../controllers/account.controller.js'
 import * as admin from '../controllers/admin.controller.js'
+import * as pay from '../controllers/payment.controller.js'
 import { isRealtimeOn } from '../realtime/index.js'
 
 export const api = Router()
@@ -99,6 +100,12 @@ api.get('/games/crash/top', validate({ query: crashRoundsQuery }), games.getCras
 api.get('/wallet', requireAuth, validate({ query: pageQuery }), account.getWallet)
 api.get('/history', requireAuth, validate({ query: pageQuery }), account.getHistory)
 
+// Payments
+api.post('/payments/deposit/order', requireAuth, pay.depositOrder)
+api.post('/payments/deposit/verify', requireAuth, pay.depositVerify)
+api.post('/payments/withdraw', requireAuth, pay.withdrawRequest)
+api.get('/payments', requireAuth, pay.listPayments)
+
 // Admin panel. Every route below is behind a session *and* the admin role,
 // checked against the database on each request — so revoking somebody's
 // access takes effect at once, not when their cookie happens to expire.
@@ -113,3 +120,5 @@ api.get('/admin/games', ...onlyAdmins, admin.getGames)
 api.patch('/admin/games/:gameId', ...onlyAdmins, validate({ params: adminGameParam, body: adminGamePatch }), admin.patchGame)
 api.get('/admin/rounds', ...onlyAdmins, validate({ query: adminRoundsQuery }), admin.getRounds)
 api.get('/admin/activity', ...onlyAdmins, validate({ query: adminActivityQuery }), admin.getActivity)
+api.get('/admin/withdrawals', ...onlyAdmins, admin.getWithdrawals)
+api.post('/admin/withdrawals/:id/resolve', ...onlyAdmins, admin.resolveWithdrawal)
