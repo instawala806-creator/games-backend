@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import http from 'node:http'
 import request from 'supertest'
+import { signUpPlayer } from './helpers/auth.js'
 import mongoose from 'mongoose'
 import { io as connect } from 'socket.io-client'
 import { connectDb, disconnectDb } from '../src/config/db.js'
@@ -33,18 +34,13 @@ const sockets = []
 
 async function player(balance) {
   n++
-  const agent = request.agent(app)
-  const reg = await agent
-    .post('/api/auth/register')
-    .send({ username: `crash_${n}`, email: `crash${n}@example.test`, password: 'Starlit-Night42', acceptTerms: true })
-  expect(reg.status).toBe(201)
-  if (balance != null) await User.updateOne({ _id: reg.body.user.id }, { $set: { balance } })
-  const cookie = reg.headers['set-cookie'].map((x) => x.split(';')[0]).join('; ')
+  const { agent, user, cookie } = await signUpPlayer(app, { prefix: 'crash' })
+  if (balance != null) await User.updateOne({ _id: user.id }, { $set: { balance } })
   const socket = connect(url, { path: '/socket.io', transports: ['websocket'], extraHeaders: { cookie }, forceNew: true })
   sockets.push(socket)
   await new Promise((r) => socket.once('connect', r))
   await socket.timeout(5000).emitWithAck('crash:watch', {})
-  return { socket, id: reg.body.user.id, agent }
+  return { socket, id: user.id, agent }
 }
 
 const send = (p, event, data) => p.socket.timeout(5000).emitWithAck(event, data)
@@ -168,10 +164,14 @@ describe('betting and cashing out', () => {
     // is nothing to cash out of then; try again on the next one.
     let round
     let out
+    // Each attempt that busts costs the stake, so what the balance should be
+    // is tracked rather than assumed: the first try is not always the one.
+    let expected = 10_000
     for (let tries = 0; tries < 8 && !out?.ok; tries++) {
       round = await freshRound(p)
       expect((await send(p, 'crash:bet', { slot: 0, stake: 500 })).ok).toBe(true)
-      expect(await balanceOf(p.id)).toBe(9500)
+      expected -= 500
+      expect(await balanceOf(p.id)).toBe(expected)
       await until(p, (s) => s.phase === 'running', 'running')
       out = await send(p, 'crash:cashout', { slot: 0 })
       if (!out.ok) {
@@ -183,7 +183,7 @@ describe('betting and cashing out', () => {
     expect(out.multiplier).toBeGreaterThanOrEqual(ONE)
     expect(out.multiplier).toBeLessThan(round.crashPoint)
     expect(out.payout).toBe(payoutFor(500, out.multiplier, settings.maxProfit))
-    expect(await balanceOf(p.id)).toBe(9500 + out.payout)
+    expect(await balanceOf(p.id)).toBe(expected + out.payout)
 
     const history = await GameRound.findOne({ user: p.id, gameId: 'crash' }).sort({ createdAt: -1 }).lean()
     expect(history.stake).toBe(500)
@@ -311,13 +311,8 @@ describe('a socket that cannot carry the session cookie', () => {
   }
 
   it('is a guest with no ticket and the player with one', async () => {
-    n++
-    const agent = request.agent(app)
-    const reg = await agent
-      .post('/api/auth/register')
-      .send({ username: `ticket_${n}`, email: `ticket${n}@example.test`, password: 'Starlit-Night42', acceptTerms: true })
-    expect(reg.status).toBe(201)
-    await User.updateOne({ _id: reg.body.user.id }, { $set: { balance: 10_000 } })
+    const { agent, user: registered } = await signUpPlayer(app, { prefix: 'ticket' })
+    await User.updateOne({ _id: registered.id }, { $set: { balance: 10_000 } })
 
     const guest = openSocket()
     const guestSession = sessionOf(guest)
@@ -336,7 +331,7 @@ describe('a socket that cannot carry the session cookie', () => {
     await new Promise((r) => socket.once('connect', r))
     expect(await known).toEqual({ signedIn: true })
 
-    const p = { socket, id: reg.body.user.id }
+    const p = { socket, id: registered.id }
     await socket.timeout(5000).emitWithAck('crash:watch', {})
     await freshRound(p)
     expect((await send(p, 'crash:bet', { slot: 0, stake: 500 })).ok).toBe(true)
@@ -351,12 +346,7 @@ describe('a socket that cannot carry the session cookie', () => {
   })
 
   it('refuses a socket ticket offered as a session cookie', async () => {
-    n++
-    const agent = request.agent(app)
-    const reg = await agent
-      .post('/api/auth/register')
-      .send({ username: `ticket_${n}`, email: `ticket${n}@example.test`, password: 'Starlit-Night42', acceptTerms: true })
-    expect(reg.status).toBe(201)
+    const { agent } = await signUpPlayer(app, { prefix: 'ticket' })
     const { body } = await agent.post('/api/auth/socket-ticket').send({})
     const res = await request(app).get('/api/auth/me').set('Cookie', `ng_session=${body.ticket}`)
     expect(res.status).toBe(401)

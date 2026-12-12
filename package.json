@@ -13,6 +13,7 @@
   "license": "ISC",
   "description": "Nocturne Gold API: auth, virtual-coin wallet and server-side game logic",
   "dependencies": {
+    "@simplewebauthn/server": "^14.2.0",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",

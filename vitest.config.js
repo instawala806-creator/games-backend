@@ -14,6 +14,12 @@ export default defineConfig({
       JWT_SECRET: 'test-secret-that-is-definitely-long-enough-123',
       STARTING_BALANCE: '10000',
       CLIENT_ORIGIN: 'http://localhost:5173',
+      // Off by default so the suite signs in the ordinary way; the tests
+      // that are about the step-up switch it on for themselves.
+      NEW_DEVICE_OTP: 'false',
+      // The suite signs up dozens of players from one address; the limits
+      // that matter per recipient are tested directly instead.
+      OTP_RATE_LIMIT: '9000',
     },
   },
 })

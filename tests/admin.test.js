@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import request from 'supertest'
+import { signUpPlayer } from './helpers/auth.js'
 import mongoose from 'mongoose'
 import { connectDb, disconnectDb } from '../src/config/db.js'
 import { createApp } from '../src/app.js'
@@ -17,20 +18,16 @@ let n = 0
 /** A registered account, signed in, with an agent that keeps its cookie. */
 async function account({ admin = false, balance } = {}) {
   n++
-  const agent = request.agent(app)
-  const email = `admin_t${n}@example.test`
-  const reg = await agent
-    .post('/api/auth/register')
-    .send({ username: `admin_t${n}`, email, password: 'Starlit-Night42', acceptTerms: true })
-  expect(reg.status).toBe(201)
-  const id = reg.body.user.id
+  const { agent, user, identity } = await signUpPlayer(app, { prefix: 'admin_t' })
+  const email = identity.email
+  const id = user.id
   if (balance != null) await User.updateOne({ _id: id }, { $set: { balance } })
   if (admin) {
     await User.updateOne({ _id: id }, { $set: { role: 'admin' } })
     // The role is read fresh on each request, but a sign-in keeps it simple.
     await agent.post('/api/auth/login').send({ identifier: email, password: 'Starlit-Night42' })
   }
-  return { agent, id, email }
+  return { agent, id, email, username: identity.username }
 }
 
 beforeAll(async () => {
@@ -283,6 +280,6 @@ describe('rounds and the activity trail', () => {
     const res = await boss.agent.get('/api/admin/activity?action=admin.balance_adjusted')
     expect(res.status).toBe(200)
     expect(res.body.events[0].action).toBe('admin.balance_adjusted')
-    expect(res.body.events[0].actor.username).toBe(`admin_t${n - 1}`)
+    expect(res.body.events[0].actor.username).toBe(boss.username)
   })
 })

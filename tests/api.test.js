@@ -10,20 +10,28 @@ import { GameRound } from '../src/models/GameRound.js'
 import { Transaction } from '../src/models/Transaction.js'
 import { GameConfig } from '../src/models/GameConfig.js'
 import { MAX_FAILED_LOGINS } from '../src/services/auth.service.js'
+import { proveField, signUpPlayer, uniqueIdentity } from './helpers/auth.js'
 
 const PW = 'Starlit-Night42'
 
 const app = createApp()
+
+/** Posts the whole sign-up form with both fields properly confirmed. */
+async function signUpWith(who) {
+  const agent = request.agent(app)
+  return request(app).post('/api/auth/signup').send({
+    ...who,
+    emailProof: await proveField(agent, 'email', who.email),
+    phoneProof: await proveField(agent, 'phone', who.phone),
+    acceptTerms: true,
+  })
+}
 let n = 0
 
 async function newPlayer() {
   n++
-  const agent = request.agent(app)
-  const res = await agent
-    .post('/api/auth/register')
-    .send({ username: `player_${n}`, email: `player${n}@example.test`, password: PW, acceptTerms: true })
-  expect(res.status).toBe(201)
-  return { agent, user: res.body.user }
+  const { agent, user, identity } = await signUpPlayer(app, { prefix: 'player', password: PW })
+  return { agent, user, identity }
 }
 const spinReq = (agent, bet = 100, requestId = randomUUID()) => agent.post('/api/games/slot/spin').send({ bet, requestId })
 
@@ -56,14 +64,25 @@ describe('auth', () => {
   })
 
   it('validates input and rejects duplicates', async () => {
-    const bad = await request(app).post('/api/auth/register').send({ username: 'a', email: 'nope', password: 'short' })
+    const bad = await request(app).post('/api/auth/signup').send({ username: 'a', email: 'nope', password: 'short' })
     expect(bad.status).toBe(400)
-    expect(Object.keys(bad.body.error.fields).sort()).toEqual(['acceptTerms', 'email', 'username'])
+    expect(Object.keys(bad.body.error.fields).sort()).toEqual([
+      'acceptTerms',
+      'email',
+      'emailProof',
+      'phone',
+      'phoneProof',
+      'username',
+    ])
 
-    await newPlayer()
-    const dup = await request(app).post('/api/auth/register').send({ username: 'other', email: `player${n}@example.test`, password: PW, acceptTerms: true })
-    expect(dup.status).toBe(409)
-    expect(dup.body.error.code).toBe('EMAIL_TAKEN')
+    const { identity } = await newPlayer()
+    const dupEmail = await signUpWith({ ...uniqueIdentity('other'), email: identity.email })
+    expect(dupEmail.status).toBe(409)
+    expect(dupEmail.body.error.code).toBe('EMAIL_TAKEN')
+
+    const dupPhone = await signUpWith({ ...uniqueIdentity('other'), phone: identity.phone })
+    expect(dupPhone.status).toBe(409)
+    expect(dupPhone.body.error.code).toBe('PHONE_TAKEN')
   })
 
   it('logs in, rejects a wrong password with a generic message, and logs out', async () => {
@@ -90,9 +109,15 @@ describe('auth', () => {
 
   it('rejects weak and common passwords', async () => {
     for (const password of ['Short1a', 'alllowercase12', 'Password123', 'Aaaaaaaaaa11', 'Player_zz9Abc']) {
-      const res = await request(app)
-        .post('/api/auth/register')
-        .send({ username: 'player_zz9', email: 'weak@example.test', password, acceptTerms: true })
+      const res = await request(app).post('/api/auth/signup').send({
+        username: 'player_zz9',
+        email: 'weak@example.test',
+        phone: '9876543210',
+        password,
+        emailProof: 'x'.repeat(20),
+        phoneProof: 'x'.repeat(20),
+        acceptTerms: true,
+      })
       expect(res.status, password).toBe(400)
       expect(res.body.error.fields.password, password).toBeTruthy()
     }

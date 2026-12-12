@@ -31,6 +31,36 @@ const schema = z.object({
   // in with their own password through the ordinary login: this names who
   // may reach the panel, it never creates an account or sets a password.
   ADMIN_EMAILS: z.string().default(''),
+
+  // ------------------------------------------------------- email and SMS
+  // Both are optional. With neither configured the server still runs: codes
+  // are written to the log instead of sent, which is what local development
+  // wants and what keeps the tests from needing an account anywhere.
+  APP_NAME: z.string().default('Nocturne Gold'),
+  EMAIL_ENABLED: z.stringbool().default(false),
+  USE_BREVO: z.stringbool().default(false),
+  BREVO_API_KEY: z.string().default(''),
+  BREVO_FROM_EMAIL: z.string().default(''),
+  BREVO_FROM_NAME: z.string().default(''),
+  APITXT_API_KEY: z.string().default(''),
+  // How many code requests one address may make in fifteen minutes. The
+  // per-recipient limits in the code service are the real control; this is
+  // the blunt one in front of them.
+  OTP_RATE_LIMIT: z.coerce.number().int().min(1).max(10_000).default(12),
+  // The country code SMS numbers are sent with, and the length a local
+  // number has there. India by default, which is what APITxT is set up for.
+  SMS_COUNTRY_CODE: z.string().regex(/^[0-9]{1,4}$/).default('91'),
+  SMS_NUMBER_LENGTH: z.coerce.number().int().min(6).max(15).default(10),
+
+  // A sign-in from a browser the account has never used answers a one-time
+  // code as well as the password. Known browsers are not asked.
+  NEW_DEVICE_OTP: z.stringbool().default(true),
+
+  // --------------------------------------------------------- passkeys
+  // WebAuthn is bound to one domain. Left empty these are read from
+  // CLIENT_ORIGIN, which is right for every ordinary deployment.
+  WEBAUTHN_RP_ID: z.string().default(''),
+  WEBAUTHN_ORIGINS: z.string().default(''),
 })
 
 const parsed = schema.safeParse(process.env)
@@ -40,9 +70,33 @@ if (!parsed.success) {
   process.exit(1)
 }
 
+const list = (value) => value.split(',').map((s) => s.trim()).filter(Boolean)
+const clientOrigins = list(parsed.data.CLIENT_ORIGIN)
+
+// Passkeys are tied to a domain, not a URL. The relying-party id is the site's
+// hostname; the origins are the full URLs a sign-in may come from. Taking both
+// from CLIENT_ORIGIN means one correct setting instead of three.
+const webAuthnOrigins = parsed.data.WEBAUTHN_ORIGINS ? list(parsed.data.WEBAUTHN_ORIGINS) : clientOrigins
+const rpIdFromOrigin = () => {
+  try {
+    return new URL(webAuthnOrigins[0] ?? 'http://localhost:5173').hostname
+  } catch {
+    return 'localhost'
+  }
+}
+
 export const env = {
   ...parsed.data,
   isProd: parsed.data.NODE_ENV === 'production',
-  clientOrigins: parsed.data.CLIENT_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
-  adminEmails: parsed.data.ADMIN_EMAILS.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+  clientOrigins,
+  adminEmails: list(parsed.data.ADMIN_EMAILS).map((s) => s.toLowerCase()),
+  // A channel is "on" only when it is switched on and has what it needs;
+  // anything short of that logs the code instead of sending it.
+  emailOn: parsed.data.EMAIL_ENABLED && parsed.data.USE_BREVO && !!parsed.data.BREVO_API_KEY && !!parsed.data.BREVO_FROM_EMAIL,
+  smsOn: !!parsed.data.APITXT_API_KEY,
+  webAuthn: {
+    rpId: parsed.data.WEBAUTHN_RP_ID || rpIdFromOrigin(),
+    rpName: parsed.data.APP_NAME,
+    origins: webAuthnOrigins,
+  },
 }

@@ -55,3 +55,39 @@ services:
       # Vercel's proxy + Render's load balancer sit in front of the app.
       - key: TRUST_PROXY
         value: "2"
+
+      # ----------------------------------------------- email, SMS, passkeys
+      # Shown in messages and used as the passkey relying-party name.
+      - key: APP_NAME
+        value: Nocturne Gold
+      # Brevo, for the codes that confirm an email address.
+      - key: EMAIL_ENABLED
+        value: "true"
+      - key: USE_BREVO
+        value: "true"
+      - key: BREVO_API_KEY
+        sync: false
+      # Must be a sender Brevo has verified, or it refuses the message.
+      - key: BREVO_FROM_EMAIL
+        sync: false
+      - key: BREVO_FROM_NAME
+        value: Nocturne Gold
+      # APITxT, for the codes that confirm a mobile number. With this unset
+      # the server still runs and writes the code to the log instead.
+      - key: APITXT_API_KEY
+        sync: false
+      - key: SMS_COUNTRY_CODE
+        value: "91"
+      - key: SMS_NUMBER_LENGTH
+        value: "10"
+      # A sign-in from a browser the account has never used answers a code
+      # as well as the password.
+      - key: NEW_DEVICE_OTP
+        value: "true"
+      # Passkeys are bound to one domain. Left unset these are read from
+      # CLIENT_ORIGIN, which is right whenever the site is served from there.
+      # Set them only if the site and the API are reached on different names.
+      # - key: WEBAUTHN_RP_ID
+      #   value: your-site.vercel.app
+      # - key: WEBAUTHN_ORIGINS
+      #   value: https://your-site.vercel.app

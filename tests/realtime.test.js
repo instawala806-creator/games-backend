@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import http from 'node:http'
 import request from 'supertest'
+import { signUpPlayer } from './helpers/auth.js'
 import mongoose from 'mongoose'
 import { randomUUID } from 'node:crypto'
 import { io as connect } from 'socket.io-client'
@@ -48,11 +49,7 @@ describe('realtime', () => {
   })
 
   it("pushes a player's new balance to all of their open sessions after a spin", async () => {
-    const agent = request.agent(app)
-    const reg = await agent
-      .post('/api/auth/register')
-      .send({ username: 'rt_player', email: 'rt@example.test', password: 'Starlit-Night42', acceptTerms: true })
-    const cookie = reg.headers['set-cookie'].map((c) => c.split(';')[0]).join('; ')
+    const { agent, cookie } = await signUpPlayer(app, { prefix: 'rt' })
     const tabA = open(cookie)
     const tabB = open(cookie)
     const stranger = open()

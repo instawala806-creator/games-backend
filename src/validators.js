@@ -9,23 +9,52 @@ const username = z
   .regex(/^[A-Za-z0-9_]+$/, 'Letters, numbers and underscores only.')
 const email = z.string().trim().toLowerCase().max(254).pipe(z.email('Enter a valid email address.'))
 
-export const registerSchema = z
+// What FingerprintJS computed in the browser. Opaque, never trusted on its
+// own, and optional: a browser that blocks it still signs in.
+const visitorId = z.string().trim().regex(/^[A-Za-z0-9_-]{8,100}$/).optional()
+const phone = z.string().trim().min(6, 'Enter your mobile number.').max(20)
+const code = z.string().trim().regex(/^[0-9]{6}$/, 'Enter the 6-digit code.')
+const channel = z.enum(['email', 'phone'])
+
+// Step one of signing up: nothing is created until both codes come back.
+// A single field being confirmed where it is typed, before any account
+// exists. The value travels with the code, so the server never has to
+// remember a half-finished form.
+export const signupCodeSchema = z.object({ channel, value: z.string().trim().min(3).max(254) })
+export const signupConfirmSchema = z.object({ channel, value: z.string().trim().min(3).max(254), code })
+
+// The finished form. Both fields arrive with the note proving each was
+// confirmed; without them the account is refused.
+export const signupSchema = z
   .object({
     username,
     email,
+    phone,
     password: z.string().max(PASSWORD_MAX, `Use at most ${PASSWORD_MAX} characters.`),
+    emailProof: z.string().min(10).max(1000),
+    phoneProof: z.string().min(10).max(1000),
     acceptTerms: z.literal(true, { error: 'Please confirm you are 18+ and accept the terms.' }),
+    visitorId,
   })
   .superRefine((v, ctx) => {
     const problems = passwordProblems(v.password, v)
     if (problems.length) ctx.addIssue({ code: 'custom', path: ['password'], message: problems[0] })
   })
 
-// Sign in with either an email address or a username.
+// Sign in with an email address, a phone number or a username.
 export const loginSchema = z.object({
-  identifier: z.string().trim().min(1, 'Enter your email or username.').max(254),
+  identifier: z.string().trim().min(1, 'Enter your email, phone or username.').max(254),
   password: z.string().min(1, 'Enter your password.').max(PASSWORD_MAX),
+  visitorId,
 })
+
+// The code a sign-in from an unknown browser asks for.
+export const loginVerifySchema = z.object({ challengeToken: z.string().min(10).max(2000), code, visitorId })
+
+export const emailCodeSchema = z.object({ code })
+export const phoneStartSchema = z.object({ phone })
+export const phoneConfirmSchema = z.object({ phone, code })
+export const visitorQuery = z.object({ visitorId: z.string().trim().max(100).optional() })
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Enter your current password.').max(PASSWORD_MAX),

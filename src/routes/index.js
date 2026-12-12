@@ -2,12 +2,19 @@ import { Router } from 'express'
 import mongoose from 'mongoose'
 import { requireAuth, requireRole } from '../middleware/auth.js'
 import { validate } from '../middleware/validate.js'
-import { authLimiter, spinLimiter } from '../middleware/rateLimit.js'
+import { authLimiter, otpLimiter, spinLimiter } from '../middleware/rateLimit.js'
 import {
   changePasswordSchema,
   loginSchema,
+  loginVerifySchema,
+  signupCodeSchema,
+  signupConfirmSchema,
+  signupSchema,
+  emailCodeSchema,
+  phoneStartSchema,
+  phoneConfirmSchema,
+  visitorQuery,
   pageQuery,
-  registerSchema,
   rouletteSpinSchema,
   spinSchema,
   blackjackDealSchema,
@@ -33,14 +40,41 @@ api.get('/health', (_req, res) => {
   res.json({ status: 'ok', db: mongoose.connection.readyState === 1 ? 'up' : 'down', realtime: isRealtimeOn() })
 })
 
-// Auth
-api.post('/auth/register', authLimiter, validate({ body: registerSchema }), auth.register)
+// Auth — signing up takes two steps: what was typed is held, two codes go
+// out, and the account exists only once both have come back.
+// One field at a time: send a code to it, then confirm it. Pressing Verify
+// again is the resend, so there is no third endpoint for that.
+api.post('/auth/signup/code', otpLimiter, validate({ body: signupCodeSchema }), auth.signupCode)
+api.post('/auth/signup/confirm', authLimiter, validate({ body: signupConfirmSchema }), auth.signupConfirm)
+api.post('/auth/signup', authLimiter, validate({ body: signupSchema }), auth.signup)
+
 api.post('/auth/login', authLimiter, validate({ body: loginSchema }), auth.login)
+api.post('/auth/login/verify', authLimiter, validate({ body: loginVerifySchema }), auth.loginVerify)
 api.post('/auth/logout', auth.logout)
+// Who is signed in, if anybody. Always answers; a guest is not an error.
+api.get('/auth/session', auth.session)
 api.get('/auth/me', requireAuth, auth.me)
 api.post('/auth/socket-ticket', requireAuth, auth.socketTicket)
 api.post('/auth/change-password', authLimiter, requireAuth, validate({ body: changePasswordSchema }), auth.changePassword)
 api.post('/auth/logout-all', requireAuth, auth.logoutAll)
+
+// Filling in an account made before an address and a number were asked for.
+api.post('/auth/email/start', otpLimiter, requireAuth, auth.verifyEmailStart)
+api.post('/auth/email/confirm', authLimiter, requireAuth, validate({ body: emailCodeSchema }), auth.verifyEmailConfirm)
+api.post('/auth/phone/start', otpLimiter, requireAuth, validate({ body: phoneStartSchema }), auth.phoneStart)
+api.post('/auth/phone/confirm', authLimiter, requireAuth, validate({ body: phoneConfirmSchema }), auth.phoneConfirm)
+
+// Passkeys: the fingerprint, face or screen lock on the player's own device.
+api.post('/auth/passkey/login/start', authLimiter, auth.passkeyLoginStart)
+api.post('/auth/passkey/login/finish', authLimiter, auth.passkeyLoginFinish)
+api.post('/auth/passkey/register/start', requireAuth, auth.passkeyRegisterStart)
+api.post('/auth/passkey/register/finish', requireAuth, auth.passkeyRegisterFinish)
+api.get('/auth/passkeys', requireAuth, auth.passkeyList)
+api.delete('/auth/passkeys/:id', requireAuth, validate({ params: adminIdParam }), auth.passkeyRemove)
+
+// Browsers this account signs in from.
+api.get('/auth/devices', requireAuth, validate({ query: visitorQuery }), auth.deviceList)
+api.delete('/auth/devices/:id', requireAuth, validate({ params: adminIdParam }), auth.deviceRemove)
 
 // Games
 api.get('/games', games.getGames)

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import http from 'node:http'
 import request from 'supertest'
+import { signUpPlayer } from './helpers/auth.js'
 import mongoose from 'mongoose'
 import { io as connect } from 'socket.io-client'
 import { connectDb, disconnectDb } from '../src/config/db.js'
@@ -26,14 +27,11 @@ const rig = (...cards) => () => [...cards.map(c), ...Array(40).fill(c('2C'))]
 
 async function player() {
   n++
-  const agent = request.agent(app)
-  const reg = await agent.post('/api/auth/register').send({ username: `live_${n}`, email: `live${n}@example.test`, password: 'Starlit-Night42', acceptTerms: true })
-  expect(reg.status).toBe(201)
-  const cookie = reg.headers['set-cookie'].map((x) => x.split(';')[0]).join('; ')
+  const { agent, user, cookie } = await signUpPlayer(app, { prefix: 'live' })
   const socket = connect(url, { path: '/socket.io', transports: ['websocket'], extraHeaders: { cookie }, forceNew: true })
   sockets.push(socket)
   await new Promise((r) => socket.once('connect', r))
-  return { socket, id: reg.body.user.id, agent }
+  return { socket, id: user.id, agent }
 }
 const send = (p, event, data) => p.socket.timeout(5000).emitWithAck(event, data)
 /** Resolves with the first table state that matches. */

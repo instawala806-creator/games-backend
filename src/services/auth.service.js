@@ -5,6 +5,7 @@ import { User } from '../models/User.js'
 import { Transaction } from '../models/Transaction.js'
 import { AppError, badRequest, conflict, unauthorized } from '../utils/AppError.js'
 import { passwordProblems } from '../security/passwordPolicy.js'
+import { normalisePhone } from '../security/phone.js'
 
 export const SESSION_COOKIE = 'ng_session'
 const BCRYPT_ROUNDS = 12
@@ -67,6 +68,60 @@ export function verifySocketTicket(token) {
   }
 }
 
+// ------------------------------------------------------------ proof tokens
+// A field confirmed before the account exists. The code goes to the address
+// or the number, comes back, and this is what the browser is handed in its
+// place: a signed note saying "this channel, this exact value, confirmed",
+// good for half an hour. The account is created only against two of these,
+// so nothing half-finished is ever held server-side, and a note for one
+// address cannot be passed off as a note for another.
+
+const PROOF_TOKEN_SECONDS = 30 * 60
+
+export const proofTokenSeconds = PROOF_TOKEN_SECONDS
+
+export function signProofToken(channel, value) {
+  return jwt.sign({ ch: channel, val: String(value), typ: 'proof' }, env.JWT_SECRET, {
+    expiresIn: PROOF_TOKEN_SECONDS,
+    algorithm: 'HS256',
+  })
+}
+
+/** True only for a note of this channel naming this very value. */
+export function verifyProofToken(token, channel, value) {
+  if (!token) return false
+  try {
+    const payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] })
+    return payload.typ === 'proof' && payload.ch === channel && payload.val === String(value)
+  } catch {
+    return false
+  }
+}
+
+// ------------------------------------------------------- login challenges
+// The password was right but the browser is one this account has never used.
+// This names the half-finished sign-in while the code is answered. It is not
+// a session and cannot be used as one: it opens nothing on its own.
+
+const LOGIN_CHALLENGE_SECONDS = 10 * 60
+
+export function signLoginChallenge(userId, channel) {
+  return jwt.sign({ sub: String(userId), channel, typ: 'login' }, env.JWT_SECRET, {
+    expiresIn: LOGIN_CHALLENGE_SECONDS,
+    algorithm: 'HS256',
+  })
+}
+
+export function verifyLoginChallenge(token) {
+  if (!token) return null
+  try {
+    const payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] })
+    return payload.typ === 'login' ? payload : null
+  } catch {
+    return null
+  }
+}
+
 export const sessionNeedsRenewal = (payload) => Date.now() - payload.iat * 1000 > RENEW_AFTER_MS
 
 export function sessionCookieOptions() {
@@ -122,6 +177,20 @@ export async function registerUser({ username, email, password }) {
   return user
 }
 
+/**
+ * What someone typed into the one "email, phone or username" box.
+ *
+ * An email is unmistakable. Everything else could be either a number or a
+ * name — a username of all digits is allowed — so both are looked for at
+ * once rather than guessing which was meant.
+ */
+export function identityQuery(identifier) {
+  const id = String(identifier ?? '').trim().toLowerCase()
+  if (id.includes('@')) return { email: id }
+  const phone = normalisePhone(id)
+  return phone ? { $or: [{ phone }, { usernameLower: id }] } : { usernameLower: id }
+}
+
 const lockedError = (until) => {
   const minutes = Math.max(1, Math.ceil((until.getTime() - Date.now()) / 60000))
   return new AppError(
@@ -137,9 +206,7 @@ const lockedError = (until) => {
  * so the caller can audit which account was targeted.
  */
 export async function authenticate({ identifier, password }) {
-  const id = identifier.trim().toLowerCase()
-  const query = id.includes('@') ? { email: id } : { usernameLower: id }
-  const user = await User.findOne(query).select('+passwordHash')
+  const user = await User.findOne(identityQuery(identifier)).select('+passwordHash')
 
   if (user?.lockUntil && user.lockUntil > new Date()) {
     await bcrypt.compare(password, DUMMY_HASH) // keep timing uniform
